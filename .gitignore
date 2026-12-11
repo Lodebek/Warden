@@ -1,0 +1,13 @@
+# Build output
+bin/
+obj/
+publish/
+.vs/
+*.user
+
+# Never commit machine data: reports, logs and the live workspace hold your PC name,
+# event logs and window titles.
+issues/
+workspace/
+*.log
+*.log.old
