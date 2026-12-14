@@ -1,13 +1,16 @@
 using System.Diagnostics;
 using System.Drawing.Drawing2D;
 using System.Reflection;
+using Microsoft.Win32;
 
 namespace Warden;
 
 sealed class TrayApp : ApplicationContext
 {
-    public const string ExitSignalName = @"Local\Warden.Exit";
+    public static readonly string ExitSignalName = @"Local\Warden.Exit" + Paths.Suffix;
     static readonly TimeSpan AlertCooldown = TimeSpan.FromMinutes(30);
+    // After sign-in, apps that start by themselves get this long before Warden reopens what is still missing.
+    static readonly TimeSpan ReopenDelay = TimeSpan.FromSeconds(25);
 
     readonly EventWaitHandle _exitSignal = new(false, EventResetMode.AutoReset, ExitSignalName);
     readonly NotifyIcon _tray;
@@ -20,6 +23,9 @@ sealed class TrayApp : ApplicationContext
     readonly Icon _green = Dot(Color.FromArgb(46, 160, 67));
     readonly Icon _amber = Dot(Color.FromArgb(219, 154, 4));
     readonly Icon _red = Dot(Color.FromArgb(218, 54, 51));
+    readonly Settings _settings = Settings.Load();
+    readonly SessionKeeper _keeper;
+    bool _reopening;
     Issue? _balloonIssue;
     DateTime _snoozedUntil = DateTime.MinValue;
 
@@ -47,8 +53,50 @@ sealed class TrayApp : ApplicationContext
 
         ThreadPool.RegisterWaitForSingleObject(_exitSignal, (_, _) => OnUi(ExitThread), null, Timeout.Infinite, true);
 
-        Startup.Refresh();
+        _keeper = new SessionKeeper(_settings);
+        SystemEvents.SessionEnding += OnSessionEnding;
+
+        if (!Paths.IsTrialCopy) Startup.Refresh();
         Log.Write("Warden started");
+
+        if (_settings.ReopenAfterRestart && _keeper.Pending is { } before)
+        {
+            Log.Write($"Found the list of {before.Apps.Count} apps open before the restart ({before.Taken:yyyy-MM-dd HH:mm})");
+            var wait = new System.Windows.Forms.Timer { Interval = (int)ReopenDelay.TotalMilliseconds };
+            wait.Tick += async (_, _) =>
+            {
+                wait.Stop();
+                wait.Dispose();
+                if (_settings.ReopenAfterRestart) await ReopenAsync(before);
+            };
+            wait.Start();
+        }
+    }
+
+    void OnSessionEnding(object? sender, SessionEndingEventArgs e) => _keeper.SessionEnding();
+
+    /// <summary>Opens again whatever the list names and is not open now, then says what it did.</summary>
+    async Task ReopenAsync(SessionSnapshot list)
+    {
+        if (_reopening) return;
+        _reopening = true;
+        try
+        {
+            var result = await Task.Run(() => Session.Reopen(list, _settings, planOnly: false));
+            _keeper.MarkReopened();
+            foreach (var line in result.Lines()) Log.Write("Reopen " + line);
+
+            string message = result.Opened.Count == 0
+                ? "Everything from before the restart is already open."
+                : "Reopened " + string.Join(", ", result.Opened) + ".";
+            if (result.Notes.Count > 0) message += " " + result.Notes[0];
+            if (message.Length > 250) message = message[..247] + "...";
+            _balloonIssue = null;
+            if (!_ui.IsDisposed)
+                _tray.ShowBalloonTip(10_000, "Warden", message, result.Notes.Count > 0 ? ToolTipIcon.Warning : ToolTipIcon.Info);
+        }
+        catch (Exception ex) { Log.Write($"Reopen failed: {ex.Message}"); }
+        finally { _reopening = false; }
     }
 
     void OnUi(Action action)
@@ -116,6 +164,15 @@ sealed class TrayApp : ApplicationContext
             _snoozedUntil = DateTime.Now < _snoozedUntil ? DateTime.MinValue : DateTime.Now.AddHours(1);
             UpdateStatus();
         });
+        var reopen = new ToolStripMenuItem("Reopen my apps after a restart", null, (_, _) =>
+        {
+            _settings.ReopenAfterRestart = !_settings.ReopenAfterRestart;
+            _settings.Save();
+        });
+        var reopenNow = new ToolStripMenuItem("Reopen what was open before the last restart", null, async (_, _) =>
+        {
+            if (Session.Load(SessionKeeper.BeforeFile) is { } list) await ReopenAsync(list);
+        });
         var startup = new ToolStripMenuItem("Start with Windows", null, (_, _) => Startup.Set(!Startup.IsEnabled));
         var folder = new ToolStripMenuItem("Open Warden folder", null,
             (_, _) => Process.Start("explorer.exe", Paths.Root)?.Dispose());
@@ -124,7 +181,8 @@ sealed class TrayApp : ApplicationContext
         menu.Items.AddRange(new ToolStripItem[]
         {
             status, new ToolStripSeparator(), ask, current, recent, new ToolStripSeparator(),
-            fixAudio, fixPrint, new ToolStripSeparator(), snooze, startup, folder, exit,
+            fixAudio, fixPrint, new ToolStripSeparator(), reopen, reopenNow, new ToolStripSeparator(),
+            snooze, startup, folder, exit,
         });
 
         menu.Opening += (_, _) =>
@@ -134,6 +192,8 @@ sealed class TrayApp : ApplicationContext
             Fill(recent, _recent, "No alerts yet");
             snooze.Checked = DateTime.Now < _snoozedUntil;
             startup.Checked = Startup.IsEnabled;
+            reopen.Checked = _settings.ReopenAfterRestart;
+            reopenNow.Enabled = !_reopening && File.Exists(SessionKeeper.BeforeFile);
         };
         return menu;
     }
@@ -169,6 +229,8 @@ sealed class TrayApp : ApplicationContext
     protected override void ExitThreadCore()
     {
         _statusTimer.Stop();
+        SystemEvents.SessionEnding -= OnSessionEnding;
+        _keeper.Dispose();
         _monitor.Dispose();
         _tray.Visible = false;
         _tray.Dispose();

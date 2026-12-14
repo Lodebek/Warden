@@ -26,6 +26,28 @@ it runs as your normal `claude` login, so usage counts against your own Claude p
 
 The same alert is shown at most once every 30 minutes. "Snooze alerts for 1 hour" silences them all.
 
+## Reopening your apps after a restart
+
+Once a minute Warden notes which apps have windows open, and for Chrome, Edge and Brave which profiles. After
+Windows restarts (or you sign out and back in), it waits 25 seconds for the apps that start by themselves, then
+opens whatever is still missing:
+
+- **Browsers**, one profile at a time. A profile's tabs come back if its **On startup** setting is **Continue
+  where you left off** (`chrome://settings/onStartup`, once per profile). Browsers protect that setting from
+  outside changes, so Warden cannot turn it on for you; without it the profile opens on a new tab, and Warden
+  says which profiles those are. If the browser put up its profile picker at sign-in, Warden closes it first,
+  because opening a profile behind it leaves an extra empty window.
+- **Everything else** is simply started again. Editors and IDEs such as VS Code bring back their own windows, on
+  the screens they were on. Warden does not move windows itself.
+
+Left alone: anything already running, Windows' own apps, Store apps (Windows Terminal, Teams and the like have
+their own start-up handling), installers running from a temp folder, apps that need admin rights, and any exe
+named under `reopenSkip` in `%LOCALAPPDATA%\Warden\settings.json`, for example
+`{ "reopenAfterRestart": true, "reopenSkip": ["steam.exe"] }`.
+
+The list is taken from a minute before the shutdown, not during it, so apps that had already begun closing are
+not missed. A notification says what was reopened, and `warden.log` has the detail.
+
 ## Tray icon
 
 Green: all quiet. Amber: alerts in the last hour. Red: a problem is happening right now.
@@ -34,6 +56,8 @@ Left- or right-click for the menu:
 - **Ask Claude about this PC...**: opens Claude with a fresh snapshot, for a general checkup.
 - **Problems right now** / **Recent alerts**: click one to open Claude on it.
 - **Fix audio** / **Fix printing**: the two fixes that come up most, run as admin (one UAC prompt each).
+- **Reopen my apps after a restart**: on by default; untick to stop it.
+- **Reopen what was open before the last restart**: does it again by hand, skipping what is already open.
 - Snooze, Start with Windows, Open Warden folder, Exit.
 
 Clicking an alert notification also opens Claude on it.
@@ -69,6 +93,10 @@ first time, and starts Warden. Run it again after pulling changes.
 
 - `Warden.exe --snapshot <file>` writes a report without starting the tray app.
 - `Warden.exe --exit` closes the running copy.
+- `Warden.exe --apps <file>` writes the list of open apps that a restart would reopen.
+- `Warden.exe --reopen-plan <list> <report>` starts nothing and writes what a restart would reopen;
+  `--reopen <list> <report>` reopens what the list names and is not open now.
+- Setting `WARDEN_HOME` to a folder runs a trial copy beside the installed one, with its own log and lists.
 
 ## Privacy
 
@@ -76,10 +104,15 @@ Everything stays on your PC until you click to open Claude. The report Claude re
 Windows version, uptime, service states, the titles of frozen windows, drive space, recent event-log errors and
 Warden's own log. Reports are kept in `%LOCALAPPDATA%\Warden\workspace\issues\`; delete them whenever you like.
 
+The list of open apps holds exe paths, browser profile names, and the titles and positions of open windows. It
+stays in `%LOCALAPPDATA%\Warden\` and is never put in a report.
+
 ## Where things live
 
 - `%LOCALAPPDATA%\Warden\app\`: the installed app.
 - `%LOCALAPPDATA%\Warden\warden.log`: alerts, fixes and resolutions.
+- `%LOCALAPPDATA%\Warden\session.json`: the apps open now; `session-before-restart.json`: the apps open when
+  Windows last shut down. `settings.json`: the reopen switch and skip list.
 - `%LOCALAPPDATA%\Warden\workspace\`: where Claude sessions open, with its `CLAUDE.md`.
 - `%LOCALAPPDATA%\Warden\workspace\issues\`: one report (`.md`) per Claude handoff.
 
@@ -90,7 +123,8 @@ Warden's own log. Reports are kept in `%LOCALAPPDATA%\Warden\workspace\issues\`;
 - `Report.cs`: the markdown snapshot handed to Claude.
 - `ClaudeHandoff.cs`: writes the report, opens Windows Terminal running `claude`, and holds the workspace `CLAUDE.md` template.
 - `QuickFixes.cs`: elevated one-click fixes, and the Start with Windows registry entry.
-- `Native.cs`: Win32 calls for frozen-window detection.
+- `Session.cs`: the list of open apps, reopening them after a restart, and `settings.json`.
+- `Native.cs`: Win32 calls for frozen-window detection and for listing open app windows.
 
 ## License
 

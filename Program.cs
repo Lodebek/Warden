@@ -15,6 +15,23 @@ static class Program
             return 0;
         }
 
+        // Warden.exe --apps <file>  writes the list of open apps that a restart would reopen.
+        if (args.Length == 2 && args[0] == "--apps")
+        {
+            Session.Save(args[1], Session.Capture(Settings.Load()));
+            return 0;
+        }
+
+        // Warden.exe --reopen <list> <report>       reopens what a list names and is not open now.
+        // Warden.exe --reopen-plan <list> <report>  starts nothing: says what a restart would reopen.
+        if (args.Length == 3 && args[0] is "--reopen" or "--reopen-plan")
+        {
+            if (Session.Load(args[1]) is not { } list) return 1;
+            var result = Session.Reopen(list, Settings.Load(), planOnly: args[0] == "--reopen-plan");
+            File.WriteAllLines(args[2], result.Lines());
+            return 0;
+        }
+
         // Warden.exe --exit  asks the running copy to shut down cleanly (used by deploy.ps1).
         if (args.Length == 1 && args[0] == "--exit")
         {
@@ -23,7 +40,7 @@ static class Program
             return 0;
         }
 
-        using var mutex = new Mutex(true, @"Local\Warden.SingleInstance", out bool first);
+        using var mutex = new Mutex(true, @"Local\Warden.SingleInstance" + Paths.Suffix, out bool first);
         if (!first) return 0;
 
         ApplicationConfiguration.Initialize();
@@ -34,7 +51,12 @@ static class Program
 
 static class Paths
 {
-    public static readonly string Root = Path.Combine(
+    // WARDEN_HOME points a trial copy at a folder of its own, so it can run beside the installed one
+    // without sharing its log, its lists or its place in the startup entry.
+    static readonly string? TrialHome = Environment.GetEnvironmentVariable("WARDEN_HOME");
+    public static readonly bool IsTrialCopy = !string.IsNullOrWhiteSpace(TrialHome);
+    public static readonly string Suffix = IsTrialCopy ? ".Trial" : "";
+    public static readonly string Root = IsTrialCopy ? Path.GetFullPath(TrialHome!) : Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Warden");
     public static readonly string Workspace = Path.Combine(Root, "workspace");
     public static readonly string Issues = Path.Combine(Workspace, "issues");
