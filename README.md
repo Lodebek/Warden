@@ -3,6 +3,8 @@
 **A Windows tray app that notices when your PC is going wrong, and hands the problem to Claude Code with the
 diagnosis already started.**
 
+<img src="docs/alert.png" alt="A Windows notification from Warden: Printing is stuck: the print spooler is not responding. Click here and Claude will take a look." width="365" align="right">
+
 Warden watches for the usual ways Windows falls over: a hung print spooler, frozen windows, audio or print
 services that have stopped, a full disk, crashes and hardware errors in the event logs. When it spots one, a
 notification pops up. Click it and Claude Code opens in a terminal with a report about the problem already
@@ -11,6 +13,8 @@ starts from the evidence instead of a blank prompt.
 
 Warden never calls Claude on its own. Watching is local and costs nothing. Claude only runs when you click, and
 it runs as your normal `claude` login, so usage counts against your own Claude plan.
+
+<img src="docs/menu.png" alt="Warden's tray menu, with the stuck print spooler listed under Problems right now" width="681">
 
 > Not affiliated with or endorsed by Anthropic. Claude and Claude Code are trademarks of Anthropic.
 
@@ -63,6 +67,11 @@ Left- or right-click for the menu:
 Clicking an alert notification also opens Claude on it.
 
 ## The Claude side
+
+Claude starts by reading the report Warden wrote. This is the top of one; drive space, recent event-log errors
+and Warden's own log follow.
+
+<img src="docs/report.png" alt="The top of a Warden report: what Warden noticed, the PC's Windows version and uptime, and the state of the audio and print services" width="760">
 
 Claude sessions open in `%LOCALAPPDATA%\Warden\workspace\`. The `CLAUDE.md` there tells Claude how to behave on
 your machine: diagnose before acting, ask before restarting services, killing processes, changing drivers or
